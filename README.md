@@ -97,12 +97,29 @@ flowchart LR
 │   ├── package.json
 │   ├── db/schema.sql          # DDL + comments
 │   └── src/
-│       ├── server.js          # HTTP server + graceful shutdown
-│       ├── app.js             # routes + query logic
+│       ├── server.js          # entrypoint: wait for DB, listen, shutdown
+│       ├── app.js             # express app: middleware + mount routers
+│       ├── routes/            # thin routers — one file per API endpoint
+│       │   ├── index.js
+│       │   ├── health.routes.js
+│       │   ├── devices.routes.js
+│       │   ├── readings.routes.js
+│       │   ├── daily-energy.routes.js
+│       │   ├── alerts.routes.js
+│       │   └── meta.routes.js
+│       ├── controllers/       # request handlers (SQL + response shaping)
+│       │   ├── health.controller.js
+│       │   ├── devices.controller.js
+│       │   ├── readings.controller.js
+│       │   ├── daily-energy.controller.js
+│       │   ├── alerts.controller.js
+│       │   ├── meta.controller.js
+│       │   └── shared.js      # shared device/range/round helpers
 │       ├── import.js          # CSV -> MySQL (idempotent)
 │       ├── alerts.js          # derive alert episodes
 │       ├── migrate.js         # ensure schema
 │       ├── db.js              # mysql2 pool
+│       ├── http.js            # HttpError + asyncHandler
 │       └── time.js            # UTC <-> +07:00 helpers
 └── frontend/
     ├── Dockerfile
@@ -112,6 +129,8 @@ flowchart LR
         ├── styles.css
         └── app.js             # fetch + Chart.js + rendering
 ```
+
+**หลักการแบ่งชั้น:** `routes/*.routes.js` ทำหน้าที่แค่ประกาศ path และผูกกับ handler (ไม่รู้จัก SQL) ส่วน `controllers/*.controller.js` ถือ logic ของแต่ละ endpoint และ `controllers/shared.js` เก็บ helper ที่ใช้ร่วมกัน (ตรวจอุปกรณ์, resolve ช่วงเวลา, ปัดเศษ) — เพิ่ม endpoint ใหม่ได้ด้วยการเพิ่ม route 1 ไฟล์ + controller 1 ไฟล์
 
 ---
 
