@@ -1,0 +1,80 @@
+name: solar-ops
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-solar}
+      MYSQL_USER: ${MYSQL_USER:-solar}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-solarpass}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    ports:
+      # Exposed for inspection; change DB_PORT if 3307 is taken.
+      - "${DB_PORT:-3307}:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  importer:
+    build: ./backend
+    command: ["node", "src/import.js"]
+    environment: &api-env
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: ${MYSQL_USER:-solar}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-solarpass}
+      DB_NAME: ${MYSQL_DATABASE:-solar}
+      APP_TZ_OFFSET: ${APP_TZ_OFFSET:-+07:00}
+      APP_TZ_LABEL: ${APP_TZ_LABEL:-Asia/Bangkok}
+      SAMPLE_INTERVAL_MINUTES: ${SAMPLE_INTERVAL_MINUTES:-5}
+      CSV_PATH: /data/sample_meter_data.csv
+    volumes:
+      - ./sample_meter_data.csv:/data/sample_meter_data.csv:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ./backend
+    command: ["node", "src/server.js"]
+    environment:
+      <<: *api-env
+      PORT: 3000
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      importer:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db-data:

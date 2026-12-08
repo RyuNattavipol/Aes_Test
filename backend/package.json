@@ -1,0 +1,20 @@
+{
+  "name": "solar-meter-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Solar inverter meter ingest + REST API (Node.js, Express, MySQL)",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node src/migrate.js",
+    "import": "node src/import.js"
+  },
+  "dependencies": {
+    "csv-parse": "^5.6.0",
+    "express": "^4.21.2",
+    "mysql2": "^3.12.0"
+  }
+}
