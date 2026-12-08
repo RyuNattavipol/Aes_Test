@@ -109,6 +109,18 @@ app.use((error, req, res, next) => {
 });
 
 async function prepareDatabase() {
+  console.log(
+    `[api] MySQL target: ${config.db.host}:${config.db.port}/${config.db.database} (user ${config.db.user})`,
+  );
+  if (
+    ['127.0.0.1', 'localhost', '::1'].includes(config.db.host) &&
+    (process.env.RAILWAY_ENVIRONMENT_ID || process.env.RAILWAY_ENVIRONMENT_NAME)
+  ) {
+    console.error(
+      '[api] DB host is localhost on Railway — set MYSQL_URL or DB_* variables referencing the MySQL service',
+    );
+  }
+
   await waitForDatabase();
   await ensureSchema();
 
