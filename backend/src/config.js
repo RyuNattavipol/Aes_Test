@@ -38,7 +38,19 @@ function parseDatabaseUrl(value) {
   }
 }
 
-const urlDb = parseDatabaseUrl(process.env.MYSQL_URL ?? process.env.DATABASE_URL);
+const rawDbUrl = process.env.MYSQL_URL ?? process.env.DATABASE_URL;
+const urlDb = parseDatabaseUrl(rawDbUrl);
+
+if (rawDbUrl && !urlDb) {
+  const hint = rawDbUrl.startsWith('${{')
+    ? ' — looks like an unresolved Railway reference'
+    : rawDbUrl.startsWith('"') || rawDbUrl.startsWith("'")
+      ? ' — remove the surrounding quotes'
+      : '';
+  console.warn(
+    `[api] database URL is set but invalid (length ${rawDbUrl.length})${hint}; expected mysql://user:pass@host:port/database`,
+  );
+}
 
 export const config = {
   port: num(process.env.PORT, DEFAULTS.port),

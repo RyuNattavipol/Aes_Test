@@ -108,7 +108,27 @@ app.use((error, req, res, next) => {
   });
 });
 
+function describeDbEnv() {
+  const keys = [
+    'MYSQL_URL',
+    'DATABASE_URL',
+    'DB_HOST',
+    'MYSQLHOST',
+    'DB_USER',
+    'MYSQLUSER',
+    'DB_NAME',
+    'MYSQLDATABASE',
+  ];
+  return keys
+    .map((key) => {
+      const value = process.env[key];
+      return `${key}=${value ? `set(${value.length})` : 'missing'}`;
+    })
+    .join(', ');
+}
+
 async function prepareDatabase() {
+  console.log(`[api] db env: ${describeDbEnv()}`);
   console.log(
     `[api] MySQL target: ${config.db.host}:${config.db.port}/${config.db.database} (user ${config.db.user})`,
   );
