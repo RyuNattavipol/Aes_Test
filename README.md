@@ -13,7 +13,7 @@
 | **Ingest** | นำเข้า `sample_meter_data.csv` (1,723 แถว, ทุก 5 นาที, 2 อุปกรณ์, 3 วัน) เข้า MySQL แบบ idempotent พร้อมตรวจและทำความสะอาดข้อมูล |
 | **Backend** | Node.js 22 + Express 4 — `GET /readings`, `GET /devices/:id/daily-energy`, `GET /devices`, `GET /alerts`, `GET /meta`, `GET /health` |
 | **Frontend** | หน้าเดียว (vanilla JS + Chart.js) เลือกอุปกรณ์ได้ กราฟเส้นกำลังไฟตามเวลา ตารางสรุป kWh รายวัน และแผงเหตุการณ์ผิดปกติ |
-| **Infra** | Docker Compose 4 services: `db` (MySQL 8.4), `importer` (one-shot), `api`, `web` (nginx) |
+| **Infra** | Docker Compose 2 services: `app` (Express + static UI) และ `db` (MySQL 8.4) |
 | **ส่วนเสริม** | ตรวจจับและแจ้งเตือนเหตุการณ์ผิดปกติ (device status / data gap) + webhook แบบไม่บังคับ |
 
 ---
@@ -32,38 +32,63 @@ docker compose up --build -d
 
 เปิดเบราว์เซอร์ที่ **http://localhost:8080**
 
-ครั้งแรกจะใช้เวลาสักครู่เพื่อ pull image MySQL, build backend/frontend, รอ MySQL พร้อม แล้วจึง import CSV อัตโนมัติ (สถานะ `importer` ต้องเป็น `Exited (0)`)
+ครั้งแรกจะใช้เวลาสักครู่เพื่อ pull image MySQL, build app และรอ MySQL พร้อม จากนั้น app จะสร้าง schema และ import `sample_meter_data.csv` ให้อัตโนมัติเมื่อฐานข้อมูลยังว่าง
 
 ```bash
-docker compose ps          # ดูสถานะทุก service
-docker compose logs -f api # ดู log ของ API
-docker compose logs importer | tail -30
+docker compose ps           # ดูสถานะ (ควรเห็นแค่ app + db)
+docker compose logs -f app  # ดู log ของ API/import
 ```
 
 ### พอร์ต
 
 | Service | URL / พอร์ต |
 |---|---|
-| Web UI | http://localhost:8080 |
-| API (host) | http://localhost:3000 |
+| Web UI + API | http://localhost:8080 (เช่น `/devices`, `/api/devices`) |
 | MySQL (host) | `localhost:3307` (user `solar` / pass `solarpass`) |
 
-ถ้าพอร์ตชนกับของเดิม ให้คัดลอก `.env.example` เป็น `.env` แล้วแก้ `WEB_PORT`, `API_PORT`, `DB_PORT`
+ถ้าพอร์ตชนกับของเดิม ให้คัดลอก `.env.example` เป็น `.env` แล้วแก้ `APP_PORT`, `DB_PORT`
 
 ### คำสั่งที่มีประโยชน์
 
 ```bash
 # import CSV ซ้ำ (ปลอดภัย: ข้อมูลเดิมจะไม่ถูกนับซ้ำ)
-docker compose run --rm importer
+docker compose exec app node src/import.js
 
-# reset ฐานข้อมูลทั้งหมดแล้ว import ใหม่
+# reset ฐานข้อมูลทั้งหมดแล้ว seed ใหม่
 docker compose down -v && docker compose up --build -d
 
-# เปิด API ตรง ๆ
-curl http://localhost:3000/health
+# ตรวจ API
+curl http://localhost:8080/health
 ```
 
-> หมายเหตุ: container `importer` รันทุกครั้งที่ `docker compose up` แต่เป็น idempotent — รันซ้ำแล้วจะรายงาน `inserted 0`
+> หมายเหตุ: app จะ seed CSV เฉพาะตอนที่ตาราง `readings` ว่าง และตั้ง `SEED_ON_START=false` เพื่อปิดได้ — การ import ซ้ำเป็น idempotent (รายงาน `inserted 0`)
+
+### Deploy บน Railway (1 app service + MySQL)
+
+`railway.json` ตั้งค่า build จาก `backend/Dockerfile` และ healthcheck `/health` ไว้แล้ว — Railway จะ inject `PORT` ให้ app ฟังอัตโนมัติ (ไม่ต้องมี nginx)
+
+1. Push repository ขึ้น GitHub
+2. Railway → **New Project** → **Deploy from GitHub repo** → เลือก repo
+3. **Add → Database → MySQL**
+4. ที่ service `app` → **Variables** ใส่:
+
+```text
+DB_HOST=${{MySQL.MYSQLHOST}}
+DB_PORT=${{MySQL.MYSQLPORT}}
+DB_USER=${{MySQL.MYSQLUSER}}
+DB_PASSWORD=${{MySQL.MYSQLPASSWORD}}
+DB_NAME=${{MySQL.MYSQLDATABASE}}
+APP_TZ_OFFSET=+07:00
+APP_TZ_LABEL=Asia/Bangkok
+SEED_ON_START=true
+```
+
+> `MySQL` ใน `${{...}}` คือชื่อ service ฐานข้อมูล — ถ้าตั้งชื่ออื่นให้แก้ namespace ให้ตรงกัน (หรือใช้ `MYSQL_URL=${{MySQL.MYSQL_URL}}` ตัวเดียวก็ได้ เพราะ config รองรับทั้ง `MYSQL_URL` และ `MYSQLHOST/MYSQLPORT/...`)
+
+5. **Settings → Networking → Generate Domain**
+6. เปิด domain — ครั้งแรก app จะสร้าง schema และ seed CSV ให้เอง (log จะขึ้น `empty database — seeding from ...`)
+
+เมื่อมีข้อมูลจริงจาก pipeline อื่นแล้ว ตั้ง `SEED_ON_START=false` เพื่อไม่ให้ seed ซ้ำ
 
 ---
 
@@ -71,16 +96,15 @@ curl http://localhost:3000/health
 
 ```mermaid
 flowchart LR
-    csv["sample_meter_data.csv"] -->|mount ro| importer["importer (Node.js)<br/>validate · clean · dedupe · upsert"]
-    importer --> db[("MySQL 8.4<br/>readings · devices · alerts · import_runs")]
-    api["api (Express)<br/>/readings · /daily-energy · /alerts"] --> db
-    browser["เบราว์เซอร์"] --> web["web (nginx)<br/>static + proxy /api"]
-    web -->|"/api/*"| api
+    csv["sample_meter_data.csv<br/>(baked into image)"] -->|seed on first boot| app
+    browser["เบราว์เซอร์"] -->|"UI + /api (same origin)"| app["app service (Express)<br/>static files + REST API"]
+    app <--> db[("MySQL 8.4<br/>readings · devices · alerts · import_runs")]
 ```
 
-- **แยก importer ออกจาก API**: import เป็นงาน batch ที่จบในตัว (`service_completed_successfully`) ทำให้ API ไม่ต้องแบก logic การนำเข้า และ rerun ได้โดยไม่กระทบผู้ใช้
-- **nginx เป็น reverse proxy**: frontend เรียก `/api/...` แบบ same-origin จึงไม่ต้องจัดการ CORS หรือ hard-code URL ของ API
-- **Frontend เป็น static ไฟล์เดียว**: ไม่มี build step, Chart.js ถูก vendor ไว้ใน image จึงใช้งานแบบ offline ได้
+- **Service เดียวเสิร์ฟทั้ง UI และ API**: frontend เรียก `/api/...` แบบ same-origin ไม่ต้องมี nginx หรือจัดการ CORS และบน Railway มี public domain เดียว
+- **Schema + seed อัตโนมัติ**: ตอน boot app จะ `ensureSchema()` และ import CSV เมื่อตาราง `readings` ว่าง (ปิดได้ด้วย `SEED_ON_START=false`) ทำให้ deploy ครั้งแรกใช้งานได้ทันที
+- **Chart.js เสิร์ฟจาก `node_modules`**: ไม่พึ่ง CDN และไม่ต้อง vendor ไฟล์ซ้ำใน repo
+- **ข้อแลกเปลี่ยน**: frontend กับ API ผูกกันใน service เดียว — ถ้าโตขึ้นสามารถแยก static ไป CDN/nginx ได้โดยไม่ต้องแก้ API
 
 ---
 
@@ -89,15 +113,17 @@ flowchart LR
 ```text
 .
 ├── docker-compose.yml
+├── railway.json               # Railway build/deploy config
+├── .dockerignore
 ├── .env.example
 ├── sample_meter_data.csv
 ├── docs/dashboard.png
 ├── backend/
-│   ├── Dockerfile
+│   ├── Dockerfile             # build context = repo root
 │   ├── package.json
 │   ├── db/schema.sql          # DDL + comments
 │   └── src/
-│       ├── server.js          # express app (middleware + routers) + listen
+│       ├── server.js          # express app + static UI + bootstrap/listen
 │       ├── routes/            # thin routers — one file per API endpoint
 │       │   ├── index.js
 │       │   ├── health.routes.js
@@ -114,15 +140,13 @@ flowchart LR
 │       │   ├── alerts.controller.js
 │       │   ├── meta.controller.js
 │       │   └── shared.js      # shared device/range/round helpers
-│       ├── import.js          # CSV -> MySQL (idempotent)
+│       ├── import.js          # CSV -> MySQL (idempotent, used by seed)
 │       ├── alerts.js          # derive alert episodes
 │       ├── migrate.js         # ensure schema
 │       ├── db.js              # mysql2 pool
 │       ├── http.js            # HttpError + asyncHandler
 │       └── time.js            # UTC <-> +07:00 helpers
 └── frontend/
-    ├── Dockerfile
-    ├── nginx.conf
     └── public/
         ├── index.html
         ├── styles.css
@@ -157,7 +181,7 @@ Schema เต็มอยู่ที่ [`backend/db/schema.sql`](backend/db/sc
 
 ## 6. API
 
-Base URL: `http://localhost:3000` (และผ่าน proxy ที่ `http://localhost:8080/api`)
+Base URL: `http://localhost:8080` — ใช้ได้ทั้ง `/devices` และ `/api/devices` (frontend เรียกผ่าน `/api`), พร้อม UI ที่ `/`
 
 | Method | Path | คำอธิบาย |
 |---|---|---|
@@ -178,7 +202,7 @@ Base URL: `http://localhost:3000` (และผ่าน proxy ที่ `http:/
 ### ตัวอย่าง
 
 ```bash
-curl "http://localhost:3000/devices/INV-01/daily-energy"
+curl "http://localhost:8080/devices/INV-01/daily-energy"
 ```
 
 ตัวอย่างย่อ (บางฟิลด์ถูกตัดออกเพื่อความกระชับ):
@@ -216,7 +240,7 @@ curl "http://localhost:3000/devices/INV-01/daily-energy"
 
 ```bash
 # กำลังไฟช่วง 3 ชั่วโมง (ส่ง offset ต้อง encode + เป็น %2B)
-curl "http://localhost:3000/readings?device_id=INV-02&from=2026-12-03T09:00:00%2B07:00&to=2026-12-03T12:00:00%2B07:00"
+curl "http://localhost:8080/readings?device_id=INV-02&from=2026-12-03T09:00:00%2B07:00&to=2026-12-03T12:00:00%2B07:00"
 ```
 
 ```json
@@ -348,10 +372,12 @@ energy(day) = Σ delta(t) ของ t ในวันนั้น
 ## 10. สิ่งที่ตรวจสอบแล้ว
 
 1. **Import**: `1,723` แถว → `1,722` ตัวอย่างไม่ซ้ำ, ตัดแถวซ้ำ `1`, แก้ `negative_power` `1`, สร้าง alert 2 episodes (device_status 1 + data_gap 1), ใช้เวลา ~0.2 วินาที
-2. **Idempotency**: `docker compose run --rm importer` ซ้ำ → `inserted 0`, `already in database 1,722`, `new alert episodes 0`
+2. **Idempotency**: `docker compose exec app node src/import.js` ซ้ำ → `inserted 0`, `already in database 1,722`, `new alert episodes 0`
 3. **ความถูกต้องของพลังงานรายวัน**: เทียบกับสคริปต์ Python ที่อ่าน CSV โดยตรง — ตรงกันทุกวัน (31.484 / 26.116 / 31.544 และ 19.025 / 15.674 / 19.032)
 4. **API**: ตรวจ `/readings` ทั้งแบบ raw และ bucket, `/daily-energy`, `/alerts`, `/meta`, `/health`, กรณี device ไม่มีจริง (404), ช่วงเวลาไม่ถูกต้อง (400)
 5. **UI**: ตรวจการสลับอุปกรณ์, preset ช่วงเวลา, การซูมจาก alert, ช่วงที่ไม่มีข้อมูล (empty state), และ responsive ที่ความกว้างมือถือ
+6. **Single service**: `/`, `/styles.css`, `/app.js`, `/vendor/chart.umd.js` และ API ทั้งหมดทำงานบนพอร์ตเดียว (8080) โดยไม่มี nginx
+7. **First boot / restart**: ลบ volume แล้วรันใหม่ → สร้าง schema + seed อัตโนมัติ; restart ซ้ำ → ขึ้น `database already has 1722 readings — skipping seed import`
 
 ---
 
@@ -363,7 +389,7 @@ energy(day) = Σ delta(t) ของ t ในวันนั้น
 4. **Migrations tool** — ใช้ Knex/Prisma migrate แทน `CREATE TABLE IF NOT EXISTS` เมื่อ schema เริ่มมีเวอร์ชัน
 5. **Auth / multi-tenant** — API ตอนนี้เปิดสาธารณะและ CORS `*` เหมาะกับเดโมเท่านั้น ควรมี API key/JWT และจำกัดสิทธิ์รายอุปกรณ์
 6. **Alert ที่ฉลาดขึ้น** — แจ้งเตือนเมื่อ production ต่ำกว่าที่คาดจาก irradiance/capacity, ack/silence, และส่ง LINE/Slack จริง
-7. **Deploy** — วางบน VPS เดียวด้วย Compose + Caddy/Traefik (TLS), แยก managed MySQL, ตั้ง backup/retention; หรือใช้ Railway/Fly.io สำหรับ demo
+7. **Production hardening** — Railway พร้อม deploy แล้ว (ดูหัวข้อ 2); ก่อนใช้จริงควรตั้ง backup/retention ของ MySQL, จำกัด CORS, เพิ่ม rate limit และตรวจสอบว่า `SEED_ON_START` ตรงกับ pipeline ข้อมูลจริง
 8. **Observability** — structured logs, metrics (import duration, API p95), health/readiness แยกจากกัน
 
 ---
@@ -375,7 +401,7 @@ energy(day) = Σ delta(t) ของ t ในวันนั้น
 3. คลิกการ์ดแจ้งเตือน — ระบบซูมช่วง 09:45–10:50 ให้เห็นกำลังไฟตกเป็น 0 แล้วกลับมา
 4. ดูตารางรายวัน — วันที่ 3 มี 8 ตัวอย่างผิดปกติ แต่ coverage ยัง 100%
 5. เลื่อนลงไปส่วน **คุณภาพข้อมูล** — อธิบายปัญหา 1 แถวซ้ำ, 6 ตัวอย่างขาด, 1 ค่าติดลบ
-6. เปิด API ตรง ๆ (`/devices/INV-01/daily-energy`) และรัน importer ซ้ำเพื่อโชว์ idempotency
+6. เปิด API ตรง ๆ (`/devices/INV-01/daily-energy`) และรัน `docker compose exec app node src/import.js` ซ้ำเพื่อโชว์ idempotency
 
 ---
 

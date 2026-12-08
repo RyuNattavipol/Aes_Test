@@ -25,10 +25,11 @@ services:
       retries: 30
       start_period: 20s
 
-  importer:
-    build: ./backend
-    command: ["node", "src/import.js"]
-    environment: &api-env
+  app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
       DB_HOST: db
       DB_PORT: 3306
       DB_USER: ${MYSQL_USER:-solar}
@@ -38,42 +39,21 @@ services:
       APP_TZ_LABEL: ${APP_TZ_LABEL:-Asia/Bangkok}
       SAMPLE_INTERVAL_MINUTES: ${SAMPLE_INTERVAL_MINUTES:-5}
       CSV_PATH: /data/sample_meter_data.csv
-    volumes:
-      - ./sample_meter_data.csv:/data/sample_meter_data.csv:ro
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: "no"
-
-  api:
-    build: ./backend
-    command: ["node", "src/server.js"]
-    environment:
-      <<: *api-env
+      SEED_ON_START: ${SEED_ON_START:-true}
       PORT: 3000
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
     ports:
-      - "${API_PORT:-3000}:3000"
+      # Single public entrypoint: UI + API on the same origin.
+      - "${APP_PORT:-8080}:3000"
     depends_on:
       db:
         condition: service_healthy
-      importer:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 10s
-    restart: unless-stopped
-
-  web:
-    build: ./frontend
-    ports:
-      - "${WEB_PORT:-8080}:80"
-    depends_on:
-      api:
-        condition: service_healthy
+      start_period: 25s
     restart: unless-stopped
 
 volumes:

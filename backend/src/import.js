@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'csv-parse/sync';
 import { config } from './config.js';
 import { ensureSchema } from './migrate.js';
@@ -180,8 +181,7 @@ async function upsertReadings(rows) {
   }
 }
 
-function printSummary(stats) {
-  const pad = (label, value) => console.log(`  ${label.padEnd(22)} ${value}`);
+export function printSummary(stats) {  const pad = (label, value) => console.log(`  ${label.padEnd(22)} ${value}`);
   const line = '─'.repeat(64);
   console.log(`\n${line}\n  CSV import summary\n${line}`);
   pad('source file', stats.sourceFile);
@@ -206,7 +206,7 @@ function printSummary(stats) {
   console.log(`${line}\n`);
 }
 
-async function main() {
+async function executeImport() {
   const startedAt = new Date();
   const stats = {
     sourceFile: config.csvPath,
@@ -316,15 +316,17 @@ async function main() {
 
   printSummary(stats);
   await notifyNewAlerts(newAlerts);
+  return stats;
 }
 
-main()
-  .then(async () => {
-    await closePool();
-    process.exit(0);
-  })
-  .catch(async (error) => {
-    console.error('[import] failed:', error.message);
+/**
+ * Import the configured CSV into MySQL. Safe to call from the server when the
+ * database is empty, and re-entrant thanks to the readings natural key.
+ */
+export async function runImport() {
+  try {
+    return await executeImport();
+  } catch (error) {
     try {
       const now = new Date();
       await query(
@@ -336,6 +338,22 @@ main()
     } catch {
       // Database may be unreachable; the console error is enough.
     }
-    await closePool().catch(() => {});
-    process.exit(1);
-  });
+    throw error;
+  }
+}
+
+const isEntryPoint =
+  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+
+if (isEntryPoint) {
+  runImport()
+    .then(async () => {
+      await closePool();
+      process.exit(0);
+    })
+    .catch(async (error) => {
+      console.error('[import] failed:', error.message);
+      await closePool().catch(() => {});
+      process.exit(1);
+    });
+}

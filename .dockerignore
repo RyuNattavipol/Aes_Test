@@ -1,0 +1,11 @@
+.git
+.gitignore
+.gitattributes
+.env
+.env.example
+**/node_modules
+docs
+README.md
+docker-compose.yml
+railway.json
+*.log
