@@ -97,8 +97,7 @@ flowchart LR
 │   ├── package.json
 │   ├── db/schema.sql          # DDL + comments
 │   └── src/
-│       ├── server.js          # entrypoint: wait for DB, listen, shutdown
-│       ├── app.js             # express app: middleware + mount routers
+│       ├── server.js          # express app (middleware + routers) + listen
 │       ├── routes/            # thin routers — one file per API endpoint
 │       │   ├── index.js
 │       │   ├── health.routes.js
